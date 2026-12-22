@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SERVICE_SEED } from "@/lib/config";
-import type { AssignmentEvent, ProviderShell } from "@/lib/dashboard-types";
+import type {
+  AssignmentEvent,
+  ProviderShell,
+  ProvidersResponse,
+} from "@/lib/dashboard-types";
 import { ProviderSection } from "@/components/provider-section";
 
 export function DashboardClient() {
@@ -17,6 +21,7 @@ export function DashboardClient() {
     "Connecting to live updates…",
   );
   const [announcement, setAnnouncement] = useState<string | null>(null);
+  const [pendingAllocations, setPendingAllocations] = useState(0);
   const pollingRef = useRef<number | null>(null);
 
   const resetKey = `${appliedQ}|${serviceId}`;
@@ -33,9 +38,10 @@ export function DashboardClient() {
         if (!response.ok) {
           throw new Error("Failed to load providers");
         }
-        const data = (await response.json()) as { providers: ProviderShell[] };
+        const data = (await response.json()) as ProvidersResponse;
         if (!cancelled) {
           setProviders(data.providers);
+          setPendingAllocations(data.pendingAllocations);
         }
       } catch {
         if (!cancelled) {
@@ -237,7 +243,11 @@ export function DashboardClient() {
             Apply
           </button>
         </form>
-        <p aria-live="polite" className="mt-3 text-sm text-slate-700">
+        <p className="mt-3 text-sm text-slate-700">
+          Pending allocations:{" "}
+          <span className="font-semibold">{pendingAllocations}</span>
+        </p>
+        <p aria-live="polite" className="mt-1 text-sm text-slate-700">
           {announcement ?? statusMessage}
         </p>
       </div>
@@ -262,7 +272,7 @@ export function DashboardClient() {
       ) : null}
 
       {!providersLoading && !providersError ? (
-        <div className="grid gap-6 xl:grid-cols-2">
+        <div className="grid gap-6">
           {providers.map((provider) => (
             <ProviderSection
               key={`${provider.id}:${resetKey}`}

@@ -116,16 +116,29 @@ describe.skipIf(!RUN_DB_TESTS)("payment webhook", () => {
 
     expect(result.httpStatus).toBe(401);
 
-    const event = await prisma.paymentEvent.findUnique({
-      where: { eventId: "evt_invalid_signature" },
+    const rejected = await prisma.paymentEvent.findFirst({
+      where: {
+        gatewayPaymentId: subscription.gatewayPaymentId,
+        outcome: "invalid_signature",
+      },
     });
-    expect(event?.signatureValid).toBe(false);
-    expect(event?.outcome).toBe("invalid_signature");
+    expect(rejected?.signatureValid).toBe(false);
+    expect(rejected?.eventId).not.toBe("evt_invalid_signature");
+    expect(rejected?.eventId.startsWith("rejected-")).toBe(true);
 
     const payment = await prisma.payment.findUnique({
       where: { gatewayPaymentId: subscription.gatewayPaymentId },
     });
     expect(payment?.status).toBe("PENDING");
+
+    const valid = await sendWebhook({
+      eventId: "evt_invalid_signature",
+      gatewayPaymentId: subscription.gatewayPaymentId,
+      status: "success",
+      timestamp: Date.now(),
+    });
+    expect(valid.httpStatus).toBe(200);
+    expect(valid.body).toMatchObject({ ok: true, status: "success" });
   });
 
   it("marks failed payments without activating or resetting quota", async () => {
@@ -171,9 +184,29 @@ describe.skipIf(!RUN_DB_TESTS)("payment webhook", () => {
     });
 
     expect(result.httpStatus).toBe(400);
+
+    const rejected = await prisma.paymentEvent.findFirst({
+      where: {
+        gatewayPaymentId: subscription.gatewayPaymentId,
+        outcome: "stale_timestamp",
+      },
+    });
+    expect(rejected?.signatureValid).toBe(true);
+    expect(rejected?.eventId).not.toBe("evt_stale");
+    expect(rejected?.eventId.startsWith("rejected-")).toBe(true);
+
     const payment = await prisma.payment.findUnique({
       where: { gatewayPaymentId: subscription.gatewayPaymentId },
     });
     expect(payment?.status).toBe("PENDING");
+
+    const valid = await sendWebhook({
+      eventId: "evt_stale",
+      gatewayPaymentId: subscription.gatewayPaymentId,
+      status: "success",
+      timestamp: Date.now(),
+    });
+    expect(valid.httpStatus).toBe(200);
+    expect(valid.body).toMatchObject({ ok: true, status: "success" });
   });
 });

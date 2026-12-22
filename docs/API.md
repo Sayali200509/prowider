@@ -59,7 +59,7 @@ curl -X POST http://localhost:3000/api/leads \
 
 ### `GET /api/providers`
 
-Returns provider shells for the dashboard.
+Returns provider shells for the dashboard plus `pendingAllocations`, the count of leads still waiting for allocation (`RECEIVED` or `PENDING_ALLOCATION`).
 
 ```bash
 curl http://localhost:3000/api/providers

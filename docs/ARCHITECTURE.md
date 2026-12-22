@@ -20,7 +20,7 @@ Every lead goes to exactly three distinct providers:
 
 A provider is eligible only when `isActive = true` and current-month `used < quotaLimit`. Quotas are counted per calendar month in `Asia/Kolkata` (`monthKey = YYYY-MM`).
 
-If any mandatory provider is inactive/out of quota, or the pool cannot supply enough eligible providers, the lead becomes `PENDING_ALLOCATION` with a readable reason and receives no assignments. Pending leads are retried in arrival order with the same all-or-nothing rule.
+If any mandatory provider is inactive/out of quota, or the pool cannot supply enough eligible providers, the lead becomes `PENDING_ALLOCATION` with a readable reason and receives no assignments. Leads left as `RECEIVED` by a crashed allocation are also recoverable: pending retries process both `PENDING_ALLOCATION` and `RECEIVED` leads in arrival order with the same all-or-nothing rule.
 
 ## Transaction and locking strategy
 
@@ -49,7 +49,7 @@ Drivers:
 - `console`: logs the message and marks `SENT`.
 - `resend`: calls the Resend HTTP API when `NOTIFICATION_MODE=resend` and `RESEND_API_KEY` is set.
 
-`NOTIFICATION_OVERRIDE_TO` redirects all email to one address for demos. `FORCE_NOTIFICATION_FAILURE=true` or the `/test-tools` toggle forces failures; failures are stored as `FAILED` with `attempts` and `lastError`, and `/api/test-tools/retry-notifications` retries them without creating assignments.
+`NOTIFICATION_OVERRIDE_TO` redirects all email to one address for demos. `FORCE_NOTIFICATION_FAILURE=true` or the `/test-tools` toggle forces failures; failures are stored as `FAILED` with `attempts` and `lastError`. `/api/test-tools/retry-notifications` retries `FAILED` notifications and also recovers notifications still stuck in `PENDING`, without creating assignments.
 
 ## Realtime updates
 
@@ -63,7 +63,7 @@ The dashboard client:
 
 ## Payments
 
-`POST /api/subscribe` creates a `PENDING` subscription and payment with a unique `gatewayPaymentId`. `POST /api/webhook/payment-success` verifies an HMAC-SHA256 signature over the raw body, enforces a five-minute timestamp window, records every attempt in `PaymentEvent`, and uses `eventId` uniqueness for idempotency. A valid success webhook marks payment/subscription successful and resets the provider's current-month quota to `used = 0` exactly once; already-processed payments return `alreadyProcessed` without resetting again.
+`POST /api/subscribe` creates a `PENDING` subscription and payment with a unique `gatewayPaymentId`. `POST /api/webhook/payment-success` verifies an HMAC-SHA256 signature over the raw body, enforces a five-minute timestamp window, and records rejected attempts under generated `rejected-*` event IDs so they cannot block a later valid event. Accepted events insert `PaymentEvent` and apply payment changes in one transaction; `eventId` uniqueness provides idempotency, and a guarded `updateMany` ensures quota is reset only on the first successful transition to `SUCCESS`.
 
 ## Protection
 

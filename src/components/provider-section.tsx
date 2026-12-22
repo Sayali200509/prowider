@@ -106,7 +106,7 @@ export function ProviderSection({
           <dd className="font-semibold">{stats ? stats.quotaLimit : "—"}</dd>
         </div>
         <div className="rounded-lg bg-slate-50 p-3">
-          <dt className="text-slate-500">Leads this month</dt>
+          <dt className="text-slate-500">Quota used</dt>
           <dd className="font-semibold">{stats ? stats.used : "—"}</dd>
         </div>
         <div className="rounded-lg bg-slate-50 p-3">

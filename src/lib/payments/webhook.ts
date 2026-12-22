@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -22,6 +22,12 @@ export interface WebhookResult {
   body: unknown;
 }
 
+type WebhookTransactionResult =
+  | { kind: "not_found" }
+  | { kind: "already_processed" }
+  | { kind: "success" }
+  | { kind: "failed" };
+
 function verifySignature(
   rawBody: string,
   signatureHeader: string | null,
@@ -42,11 +48,23 @@ function verifySignature(
   );
 }
 
-function hashPayload(rawBody: string): string {
-  return createHash("sha256")
-    .update(rawBody, "utf8")
-    .digest("hex")
-    .slice(0, 32);
+function rejectedEventId(): string {
+  return `rejected-${randomUUID()}`;
+}
+
+function extractGatewayPaymentId(value: unknown): string {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "gatewayPaymentId" in value
+  ) {
+    const gatewayPaymentId = (value as { gatewayPaymentId?: unknown })
+      .gatewayPaymentId;
+    return typeof gatewayPaymentId === "string" && gatewayPaymentId.length > 0
+      ? gatewayPaymentId
+      : "unknown";
+  }
+  return "unknown";
 }
 
 function parseTimestamp(value: unknown): number | null {
@@ -62,106 +80,116 @@ function eventTypeForStatus(status: string | undefined): string {
   return status ? `payment.${status}` : "payment.unknown";
 }
 
-async function recordPaymentEvent(input: {
-  eventId: string;
+async function recordRejectedPaymentEvent(input: {
   gatewayPaymentId: string;
   type: string;
   signatureValid: boolean;
   rawPayload: string;
-  outcome?: string | null;
-}): Promise<boolean> {
-  try {
-    await prisma.paymentEvent.create({
-      data: {
-        eventId: input.eventId,
-        gatewayPaymentId: input.gatewayPaymentId,
-        type: input.type,
-        signatureValid: input.signatureValid,
-        rawPayload: input.rawPayload,
-        outcome: input.outcome ?? null,
-      },
-    });
-    return true;
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-async function markPaymentEvent(
-  eventId: string,
-  outcome: string,
-): Promise<void> {
-  await prisma.paymentEvent.update({
-    where: { eventId },
-    data: { processedAt: new Date(), outcome },
+  outcome: string;
+}): Promise<void> {
+  await prisma.paymentEvent.create({
+    data: {
+      eventId: rejectedEventId(),
+      gatewayPaymentId: input.gatewayPaymentId,
+      type: input.type,
+      signatureValid: input.signatureValid,
+      rawPayload: input.rawPayload,
+      outcome: input.outcome,
+    },
   });
 }
 
-async function processSuccessfulPayment(payment: {
-  id: number;
-  subscriptionId: number;
-  providerId: number;
-  subscription: { activatedAt: Date | null };
-  provider: { monthlyQuota: number };
-}): Promise<void> {
+async function processPaymentEventInTransaction(
+  body: WebhookBody,
+  rawPayload: string,
+): Promise<WebhookTransactionResult> {
   const monthKey = currentMonthKey();
 
-  await prisma.$transaction(
+  return prisma.$transaction(
     async (tx) => {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: { status: "SUCCESS" },
+      await tx.paymentEvent.create({
+        data: {
+          eventId: body.eventId,
+          gatewayPaymentId: body.gatewayPaymentId,
+          type: eventTypeForStatus(body.status),
+          signatureValid: true,
+          rawPayload,
+        },
       });
+
+      const payment = await tx.payment.findUnique({
+        where: { gatewayPaymentId: body.gatewayPaymentId },
+        include: {
+          subscription: {
+            select: { id: true, status: true, activatedAt: true },
+          },
+          provider: { select: { id: true, monthlyQuota: true } },
+        },
+      });
+
+      if (!payment) {
+        await tx.paymentEvent.update({
+          where: { eventId: body.eventId },
+          data: { processedAt: new Date(), outcome: "payment_not_found" },
+        });
+        return { kind: "not_found" };
+      }
+
+      const transitioned = await tx.payment.updateMany({
+        where: { id: payment.id, status: { not: "SUCCESS" } },
+        data: { status: body.status === "success" ? "SUCCESS" : "FAILED" },
+      });
+
+      if (transitioned.count !== 1) {
+        await tx.paymentEvent.update({
+          where: { eventId: body.eventId },
+          data: { processedAt: new Date(), outcome: "already_processed" },
+        });
+        return { kind: "already_processed" };
+      }
+
+      if (body.status === "success") {
+        await tx.subscription.update({
+          where: { id: payment.subscriptionId },
+          data: {
+            status: "ACTIVE",
+            activatedAt: payment.subscription.activatedAt ?? new Date(),
+          },
+        });
+
+        await tx.providerQuota.upsert({
+          where: {
+            providerId_monthKey: {
+              providerId: payment.providerId,
+              monthKey,
+            },
+          },
+          update: { used: 0 },
+          create: {
+            providerId: payment.providerId,
+            monthKey,
+            quotaLimit: payment.provider.monthlyQuota || MONTHLY_QUOTA_DEFAULT,
+            used: 0,
+          },
+        });
+
+        await tx.paymentEvent.update({
+          where: { eventId: body.eventId },
+          data: { processedAt: new Date(), outcome: "success" },
+        });
+        return { kind: "success" };
+      }
 
       await tx.subscription.update({
         where: { id: payment.subscriptionId },
-        data: {
-          status: "ACTIVE",
-          activatedAt: payment.subscription.activatedAt ?? new Date(),
-        },
-      });
-
-      await tx.providerQuota.upsert({
-        where: {
-          providerId_monthKey: {
-            providerId: payment.providerId,
-            monthKey,
-          },
-        },
-        update: { used: 0 },
-        create: {
-          providerId: payment.providerId,
-          monthKey,
-          quotaLimit: payment.provider.monthlyQuota || MONTHLY_QUOTA_DEFAULT,
-          used: 0,
-        },
-      });
-    },
-    { timeout: 30000, maxWait: 30000 },
-  );
-}
-
-async function processFailedPayment(
-  paymentId: number,
-  subscriptionId: number,
-): Promise<void> {
-  await prisma.$transaction(
-    async (tx) => {
-      await tx.payment.update({
-        where: { id: paymentId },
         data: { status: "FAILED" },
       });
 
-      await tx.subscription.update({
-        where: { id: subscriptionId },
-        data: { status: "FAILED" },
+      await tx.paymentEvent.update({
+        where: { eventId: body.eventId },
+        data: { processedAt: new Date(), outcome: "failed_payment" },
       });
+      return { kind: "failed" };
     },
     { timeout: 30000, maxWait: 30000 },
   );
@@ -185,14 +213,12 @@ export async function handlePaymentWebhook(input: {
     input.signatureHeader,
     secret,
   );
-  const fallbackEventId = `invalid-${hashPayload(input.rawBody)}`;
 
   let jsonBody: unknown;
   try {
     jsonBody = JSON.parse(input.rawBody);
   } catch {
-    await recordPaymentEvent({
-      eventId: fallbackEventId,
+    await recordRejectedPaymentEvent({
       gatewayPaymentId: "unknown",
       type: "payment.invalid_json",
       signatureValid,
@@ -203,15 +229,13 @@ export async function handlePaymentWebhook(input: {
   }
 
   const parsed = webhookBodySchema.safeParse(jsonBody);
-  const eventId = parsed.success ? parsed.data.eventId : fallbackEventId;
   const gatewayPaymentId = parsed.success
     ? parsed.data.gatewayPaymentId
-    : "unknown";
+    : extractGatewayPaymentId(jsonBody);
   const status = parsed.success ? parsed.data.status : undefined;
 
   if (!signatureValid) {
-    await recordPaymentEvent({
-      eventId,
+    await recordRejectedPaymentEvent({
       gatewayPaymentId,
       type: eventTypeForStatus(status),
       signatureValid: false,
@@ -222,8 +246,7 @@ export async function handlePaymentWebhook(input: {
   }
 
   if (!parsed.success) {
-    await recordPaymentEvent({
-      eventId,
+    await recordRejectedPaymentEvent({
       gatewayPaymentId,
       type: eventTypeForStatus(status),
       signatureValid: true,
@@ -244,8 +267,7 @@ export async function handlePaymentWebhook(input: {
     timestamp === null ||
     Math.abs(now - timestamp) > WEBHOOK_TIMESTAMP_TOLERANCE_MS
   ) {
-    await recordPaymentEvent({
-      eventId: body.eventId,
+    await recordRejectedPaymentEvent({
       gatewayPaymentId: body.gatewayPaymentId,
       type: eventTypeForStatus(body.status),
       signatureValid: true,
@@ -258,57 +280,32 @@ export async function handlePaymentWebhook(input: {
     };
   }
 
-  const inserted = await recordPaymentEvent({
-    eventId: body.eventId,
-    gatewayPaymentId: body.gatewayPaymentId,
-    type: eventTypeForStatus(body.status),
-    signatureValid: true,
-    rawPayload: input.rawBody,
-  });
-
-  if (!inserted) {
-    return { httpStatus: 200, body: { duplicate: true } };
+  let result: WebhookTransactionResult;
+  try {
+    result = await processPaymentEventInTransaction(body, input.rawBody);
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      return { httpStatus: 200, body: { duplicate: true } };
+    }
+    throw error;
   }
 
-  const payment = await prisma.payment.findUnique({
-    where: { gatewayPaymentId: body.gatewayPaymentId },
-    include: {
-      subscription: { select: { id: true, status: true, activatedAt: true } },
-      provider: { select: { id: true, monthlyQuota: true } },
-    },
-  });
-
-  if (!payment) {
-    await markPaymentEvent(body.eventId, "payment_not_found");
+  if (result.kind === "not_found") {
     return { httpStatus: 404, body: { error: "Payment not found" } };
   }
 
-  if (
-    payment.status === "SUCCESS" &&
-    payment.subscription.status === "ACTIVE"
-  ) {
-    await markPaymentEvent(body.eventId, "already_processed");
+  if (result.kind === "already_processed") {
     return { httpStatus: 200, body: { ok: true, alreadyProcessed: true } };
   }
 
-  try {
-    if (body.status === "success") {
-      await processSuccessfulPayment({
-        id: payment.id,
-        subscriptionId: payment.subscriptionId,
-        providerId: payment.providerId,
-        subscription: payment.subscription,
-        provider: payment.provider,
-      });
-      await markPaymentEvent(body.eventId, "success");
-      return { httpStatus: 200, body: { ok: true, status: "success" } };
-    }
-
-    await processFailedPayment(payment.id, payment.subscriptionId);
-    await markPaymentEvent(body.eventId, "failed_payment");
-    return { httpStatus: 200, body: { ok: true, status: "failed" } };
-  } catch {
-    await markPaymentEvent(body.eventId, "error").catch(() => undefined);
-    return { httpStatus: 500, body: { error: "Webhook processing failed" } };
-  }
+  return {
+    httpStatus: 200,
+    body: {
+      ok: true,
+      status: result.kind === "success" ? "success" : "failed",
+    },
+  };
 }

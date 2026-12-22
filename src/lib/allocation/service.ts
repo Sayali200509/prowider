@@ -357,7 +357,7 @@ export async function retryPendingAllocations(
   limit = 50,
 ): Promise<{ attempted: number; results: PendingAllocationRetryResult[] }> {
   const pendingLeads = await prisma.lead.findMany({
-    where: { status: "PENDING_ALLOCATION" },
+    where: { status: { in: ["RECEIVED", "PENDING_ALLOCATION"] } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: limit,
     select: { id: true },

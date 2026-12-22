@@ -2,6 +2,8 @@
 
 Prowider is a lead generation and automatic distribution system. Customers submit service enquiries at `/request-service`; each lead is assigned to exactly three eligible providers using mandatory-provider rules, persistent round-robin rotation, and monthly quotas. Providers see live lead updates on `/dashboard`, and subscriptions are activated only by signed payment webhooks.
 
+Quota note: the dashboard shows **Quota used**, which is the number of quota slots consumed since the last reset. A successful payment webhook resets a provider's current-month quota to 10, so a provider can receive more than 10 leads in one calendar month if their subscription is renewed. Allocation still enforces the current `used < quotaLimit` rule at the moment each lead is assigned.
+
 ## Stack
 
 - Next.js App Router with TypeScript strict mode

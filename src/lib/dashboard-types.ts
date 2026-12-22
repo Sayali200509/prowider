@@ -5,6 +5,11 @@ export interface ProviderShell {
   services: string[];
 }
 
+export interface ProvidersResponse {
+  providers: ProviderShell[];
+  pendingAllocations: number;
+}
+
 export interface ProviderStats {
   id: number;
   name: string;

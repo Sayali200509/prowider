@@ -119,7 +119,7 @@ export async function retryFailedNotifications(
   limit = 100,
 ): Promise<NotificationProcessResult> {
   const failed = await prisma.notification.findMany({
-    where: { status: "FAILED" },
+    where: { status: { in: ["FAILED", "PENDING"] } },
     orderBy: { id: "asc" },
     take: limit,
     select: { id: true },
