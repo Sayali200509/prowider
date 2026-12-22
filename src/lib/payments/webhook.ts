@@ -112,53 +112,59 @@ async function processSuccessfulPayment(payment: {
 }): Promise<void> {
   const monthKey = currentMonthKey();
 
-  await prisma.$transaction(async (tx) => {
-    await tx.payment.update({
-      where: { id: payment.id },
-      data: { status: "SUCCESS" },
-    });
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: "SUCCESS" },
+      });
 
-    await tx.subscription.update({
-      where: { id: payment.subscriptionId },
-      data: {
-        status: "ACTIVE",
-        activatedAt: payment.subscription.activatedAt ?? new Date(),
-      },
-    });
+      await tx.subscription.update({
+        where: { id: payment.subscriptionId },
+        data: {
+          status: "ACTIVE",
+          activatedAt: payment.subscription.activatedAt ?? new Date(),
+        },
+      });
 
-    await tx.providerQuota.upsert({
-      where: {
-        providerId_monthKey: {
+      await tx.providerQuota.upsert({
+        where: {
+          providerId_monthKey: {
+            providerId: payment.providerId,
+            monthKey,
+          },
+        },
+        update: { used: 0 },
+        create: {
           providerId: payment.providerId,
           monthKey,
+          quotaLimit: payment.provider.monthlyQuota || MONTHLY_QUOTA_DEFAULT,
+          used: 0,
         },
-      },
-      update: { used: 0 },
-      create: {
-        providerId: payment.providerId,
-        monthKey,
-        quotaLimit: payment.provider.monthlyQuota || MONTHLY_QUOTA_DEFAULT,
-        used: 0,
-      },
-    });
-  });
+      });
+    },
+    { timeout: 30000, maxWait: 30000 },
+  );
 }
 
 async function processFailedPayment(
   paymentId: number,
   subscriptionId: number,
 ): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    await tx.payment.update({
-      where: { id: paymentId },
-      data: { status: "FAILED" },
-    });
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: { status: "FAILED" },
+      });
 
-    await tx.subscription.update({
-      where: { id: subscriptionId },
-      data: { status: "FAILED" },
-    });
-  });
+      await tx.subscription.update({
+        where: { id: subscriptionId },
+        data: { status: "FAILED" },
+      });
+    },
+    { timeout: 30000, maxWait: 30000 },
+  );
 }
 
 export async function handlePaymentWebhook(input: {

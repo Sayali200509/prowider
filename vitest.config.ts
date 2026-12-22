@@ -13,7 +13,8 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     setupFiles: ["tests/setup.ts"],
     globalSetup: ["tests/global-setup.ts"],
-    testTimeout: 30000,
-    hookTimeout: 30000,
+    fileParallelism: false,
+    testTimeout: 120000,
+    hookTimeout: 120000,
   },
 });

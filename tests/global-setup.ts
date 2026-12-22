@@ -16,7 +16,7 @@ export default async function globalSetup() {
       : "npx prisma migrate deploy";
 
   execSync(command, {
-    env: { ...process.env, DATABASE_URL: databaseUrl },
+    env: { ...process.env, DATABASE_URL: databaseUrl, DIRECT_URL: databaseUrl },
     stdio: "inherit",
   });
 }

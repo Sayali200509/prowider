@@ -2,60 +2,61 @@
 
 ## Current status
 
-The application code is ready for deployment, but the live deployment is pending hosted PostgreSQL credentials and a deployment target/token. No live URL has been created yet; do not treat any URL as official until it is verified end to end.
+Migrations and seed have been applied to the Supabase PostgreSQL database, and the full Vitest suite plus the concurrency script pass against it. The live Vercel deployment is pending: connect the GitHub repo in Vercel, set the environment variables below, and deploy.
 
-## Required services
+## Vercel environment variables
 
-- PostgreSQL: Supabase or Neon free tier.
-- App hosting: Vercel, Render, or Railway.
-- Email: optional Resend API key. Console notification mode works without it.
+Set these in the Vercel project settings. `.env.example` mirrors the same names.
 
-## Database setup
+| Variable                     | Required           | Description                                                                                                                                 |
+| ---------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`               | Yes                | Pooled Postgres connection string used by the app at runtime. For Supabase use the transaction pooler on port `6543` with `pgbouncer=true`. |
+| `DIRECT_URL`                 | Yes for migrations | Direct Postgres connection string on port `5432`. Prisma uses it for `migrate deploy`; the runtime app uses `DATABASE_URL`.                 |
+| `TEST_DATABASE_URL`          | Tests only         | Separate Postgres schema/database for Vitest. Not needed by the deployed app.                                                               |
+| `NEXT_PUBLIC_APP_URL`        | Yes                | Public production URL, e.g. `https://prowider.vercel.app`.                                                                                  |
+| `WEBHOOK_SECRET`             | Yes                | Shared secret for payment webhook HMAC-SHA256 signatures. Never expose to the browser.                                                      |
+| `TEST_TOOLS_PASSWORD`        | Yes                | Password required to sign in to `/test-tools`. Handed over separately; do not commit it.                                                    |
+| `TEST_TOOLS_SESSION_SECRET`  | Yes                | Secret used to HMAC-sign the admin session cookie.                                                                                          |
+| `NOTIFICATION_MODE`          | No                 | `console` or `resend`. Defaults to console behavior when Resend is not configured.                                                          |
+| `RESEND_API_KEY`             | No                 | Resend API key, required only when `NOTIFICATION_MODE=resend`.                                                                              |
+| `RESEND_FROM_EMAIL`          | No                 | Sender for Resend, defaults to `Prowider <onboarding@resend.dev>`.                                                                          |
+| `NOTIFICATION_OVERRIDE_TO`   | No                 | Redirects all notification emails to one address for demos.                                                                                 |
+| `FORCE_NOTIFICATION_FAILURE` | No                 | `true` forces notification failures; the `/test-tools` toggle is the persistent equivalent.                                                 |
+| `CONCURRENCY_BASE_URL`       | Tests only         | Base URL for `npm run concurrency:test`; defaults to `http://localhost:3000`.                                                               |
 
-1. Create a Supabase/Neon PostgreSQL database.
-2. Copy the connection string into `DATABASE_URL`.
-3. Create a second database or schema for tests and set `TEST_DATABASE_URL`.
-4. Apply migrations:
+`vercel.json` sets the function region to `dub1` (Dublin) to match the `eu-west-1` database. `package.json` includes `postinstall: prisma generate`, so Vercel generates the Prisma Client during install.
+
+## Database setup already performed
+
+Against the Supabase database:
 
 ```bash
 npm run db:migrate:deploy
-```
-
-5. Seed demo data:
-
-```bash
 npm run db:seed
 ```
 
-The seed creates three services, eight providers (`provider1@example.com` … `provider8@example.com`), the provider-service mappings, and current-month quota rows. It is safe to run twice.
+The seed creates three services, eight providers (`provider1@example.com` … `provider8@example.com`), provider-service mappings, and current-month quota rows. It is safe to run twice.
+
+For a fresh environment, run the same commands after setting `DATABASE_URL` and `DIRECT_URL`.
 
 ## App deployment
 
-For Vercel:
+1. Import `Sayali200509/prowider` into Vercel.
+2. Set the environment variables above.
+3. Deploy. Vercel runs `npm install` (which runs `prisma generate`) and `npm run build`.
+4. Verify `GET /api/health` returns `{ "ok": true, "database": "up" }`.
 
-1. Import `Sayali200509/prowider`.
-2. Set environment variables in the Vercel project:
-   - `DATABASE_URL`
-   - `WEBHOOK_SECRET`
-   - `TEST_TOOLS_PASSWORD`
-   - `TEST_TOOLS_SESSION_SECRET`
-   - `NEXT_PUBLIC_APP_URL` set to the production URL
-   - `NOTIFICATION_MODE=console` unless Resend is enabled
-   - `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `NOTIFICATION_OVERRIDE_TO` only if using Resend
-3. Deploy. Vercel runs `npm run build`.
-4. After the first deploy, run migrations and seed against the hosted database from a machine with the production `DATABASE_URL`, or configure a release command if the host supports it.
-
-For Render/Railway, use the same environment variables and run `npm run build` then `npm run start`.
+For Render/Railway, use the same variables and run `npm run build` then `npm run start`.
 
 ## Verification checklist after deploy
 
-1. Open the live URL `/api/health` and confirm `{ "ok": true }`.
-2. Open `/request-service`, submit a lead, and confirm `/dashboard` updates.
-3. Confirm `/dashboard` uses the hosted database by submitting a lead and checking it persists after redeploy.
+1. Open the live URL `/api/health` and confirm the database is up.
+2. Submit a lead at `/request-service` and confirm `/dashboard` updates without refresh.
+3. Confirm data persists by redeploying and checking the lead is still present.
 4. Sign in to `/test-tools` with `TEST_TOOLS_PASSWORD` and run a bulk lead test.
-5. Simulate a payment webhook from `/test-tools` and confirm quota reset occurs once.
-6. Run `npm run concurrency:test` with `CONCURRENCY_BASE_URL` set to the live URL.
+5. Simulate a payment webhook from `/test-tools` and confirm quota reset happens once.
+6. Run `CONCURRENCY_BASE_URL=<live-url> npm run concurrency:test` and confirm zero violations.
 
 ## Secrets
 
-Never commit `.env`. Production secrets (`DATABASE_URL`, `WEBHOOK_SECRET`, `TEST_TOOLS_PASSWORD`, `TEST_TOOLS_SESSION_SECRET`, `RESEND_API_KEY`) must be set in the hosting provider's environment settings.
+Never commit `.env`. Production secrets must be set in Vercel environment variables, not in the repository.

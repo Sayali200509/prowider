@@ -82,10 +82,17 @@ describe.skipIf(!RUN_DB_TESTS)("database integration", () => {
   });
 
   it("never exceeds quota or creates inconsistent leads with 20 parallel submissions", async () => {
-    const results = await Promise.all(
+    const settled = await Promise.allSettled(
       Array.from({ length: 20 }, (_, index) =>
         createLeadRecord(leadInput(100 + index, (index % 3) + 1)),
       ),
+    );
+    const failures = settled.flatMap((result) =>
+      result.status === "rejected" ? [String(result.reason)] : [],
+    );
+    expect(failures).toEqual([]);
+    const results = settled.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
     );
 
     const monthKey = currentMonthKey();

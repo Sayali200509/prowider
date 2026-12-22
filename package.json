@@ -4,6 +4,7 @@
   "private": true,
   "description": "Prowider lead generation and automatic distribution system",
   "scripts": {
+    "postinstall": "prisma generate",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
