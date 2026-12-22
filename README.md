@@ -79,4 +79,6 @@ Notifications are sent through a small driver interface in `src/lib/notification
 
 ## Live demo
 
-The live demo URL will be added after deployment. It must use the hosted PostgreSQL database; see `docs/DEPLOYMENT.md` for the deployment status and setup steps.
+Live demo: https://prowider-self.vercel.app
+
+It uses the hosted Supabase PostgreSQL database; see `docs/DEPLOYMENT.md` for deployment details and environment variables.

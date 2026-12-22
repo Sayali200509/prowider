@@ -2,7 +2,7 @@
 
 ## Current status
 
-Migrations and seed have been applied to the Supabase PostgreSQL database, and the full Vitest suite plus the concurrency script pass against it. The live Vercel deployment is pending: connect the GitHub repo in Vercel, set the environment variables below, and deploy.
+Migrations and seed have been applied to the Supabase PostgreSQL database. The app is deployed on Vercel at https://prowider-self.vercel.app with region `dub1`; `/api/health` returns `{ "ok": true, "database": "up" }`.
 
 ## Vercel environment variables
 
