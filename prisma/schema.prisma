@@ -1,0 +1,163 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum LeadStatus {
+  RECEIVED
+  ASSIGNED
+  PENDING_ALLOCATION
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  FAILED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+model Service {
+  id               Int               @id @default(autoincrement())
+  name             String            @unique
+  providerServices ProviderService[]
+  leads            Lead[]
+}
+
+model Provider {
+  id               Int               @id @default(autoincrement())
+  name             String            @unique
+  email            String            @unique
+  isActive         Boolean           @default(true)
+  monthlyQuota     Int               @default(10)
+  providerServices ProviderService[]
+  quotas           ProviderQuota[]
+  assignments      LeadAssignment[]
+  subscriptions    Subscription[]
+  payments         Payment[]
+}
+
+model ProviderService {
+  providerId Int
+  serviceId  Int
+  provider   Provider @relation(fields: [providerId], references: [id])
+  service    Service  @relation(fields: [serviceId], references: [id])
+
+  @@id([providerId, serviceId])
+  @@index([serviceId])
+}
+
+model Lead {
+  id            Int              @id @default(autoincrement())
+  customerName  String
+  mobile        String
+  city          String
+  serviceId     Int
+  description   String?
+  status        LeadStatus       @default(RECEIVED)
+  pendingReason String?
+  createdAt     DateTime         @default(now())
+  service       Service          @relation(fields: [serviceId], references: [id])
+  assignments   LeadAssignment[]
+
+  @@unique([mobile, serviceId])
+  @@index([serviceId])
+  @@index([createdAt])
+}
+
+model LeadAssignment {
+  id           Int           @id @default(autoincrement())
+  leadId       Int
+  providerId   Int
+  assignedAt   DateTime      @default(now())
+  lead         Lead          @relation(fields: [leadId], references: [id])
+  provider     Provider      @relation(fields: [providerId], references: [id])
+  notification Notification?
+
+  @@unique([leadId, providerId])
+  @@index([providerId])
+  @@index([assignedAt])
+}
+
+model ProviderQuota {
+  id         Int      @id @default(autoincrement())
+  providerId Int
+  monthKey   String
+  quotaLimit Int      @default(10)
+  used       Int      @default(0)
+  provider   Provider @relation(fields: [providerId], references: [id])
+
+  @@unique([providerId, monthKey])
+}
+
+model RotationState {
+  poolKey   String   @id
+  lastIndex Int      @default(-1)
+  updatedAt DateTime @updatedAt
+}
+
+model Notification {
+  id            Int                @id @default(autoincrement())
+  assignmentId  Int                @unique
+  channel       String             @default("email")
+  status        NotificationStatus @default(PENDING)
+  attempts      Int                @default(0)
+  lastError     String?
+  lastAttemptAt DateTime?
+  createdAt     DateTime           @default(now())
+  assignment    LeadAssignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+}
+
+model Subscription {
+  id          Int                @id @default(autoincrement())
+  providerId  Int
+  status      SubscriptionStatus @default(PENDING)
+  createdAt   DateTime           @default(now())
+  activatedAt DateTime?
+  provider    Provider           @relation(fields: [providerId], references: [id])
+  payment     Payment?
+}
+
+model Payment {
+  id               Int           @id @default(autoincrement())
+  subscriptionId   Int           @unique
+  providerId       Int
+  gatewayPaymentId String        @unique
+  amount           Int
+  status           PaymentStatus @default(PENDING)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  subscription     Subscription  @relation(fields: [subscriptionId], references: [id])
+  provider         Provider      @relation(fields: [providerId], references: [id])
+}
+
+model PaymentEvent {
+  id               Int       @id @default(autoincrement())
+  eventId          String    @unique
+  gatewayPaymentId String
+  type             String
+  signatureValid   Boolean
+  rawPayload       String
+  receivedAt       DateTime  @default(now())
+  processedAt      DateTime?
+  outcome          String?
+
+  @@index([gatewayPaymentId])
+  @@index([receivedAt])
+}
